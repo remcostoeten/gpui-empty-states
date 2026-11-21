@@ -1,0 +1,19 @@
+[package]
+name = "gpui-empty-states"
+version = "0.1.0"
+edition = "2024"
+description = "Empty states with animated isometric illustrations for GPUI apps"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/remcostoeten/gpui-empty-states"
+homepage = "https://www.remcostoeten.nl/packages/gpui-empty-states"
+documentation = "https://docs.rs/gpui-empty-states"
+keywords = ["gpui", "gui", "empty-state", "components", "illustration"]
+categories = ["gui"]
+include = ["src/**/*", "examples/**/*", "README.md", "LICENSE"]
+
+[dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
+
+[dev-dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }

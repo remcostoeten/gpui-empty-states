@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="${1:-$root/web/dist}"
+target="${CARGO_TARGET_DIR:-$root/target}"
+bindgen="${WASM_BINDGEN:-wasm-bindgen}"
+opt="${WASM_OPT:-wasm-opt}"
+
+cd "$root"
+cargo build --lib --release --target wasm32-unknown-unknown
+mkdir -p "$out"
+"$bindgen" --target web --no-typescript --out-dir "$out" --out-name showcase \
+	"$target/wasm32-unknown-unknown/release/gpui_empty_states_showcase.wasm"
+"$opt" -Oz --strip-debug --strip-producers \
+	--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int \
+	--enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue \
+	"$out/showcase_bg.wasm" -o "$out/showcase_bg.wasm"
+cp "$root/web/index.html" "$out/index.html"
+ls -l "$out"
