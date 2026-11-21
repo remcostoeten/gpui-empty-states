@@ -163,14 +163,22 @@ fn transformation(pose: Pose, view: [f32; 2], unit: f32) -> Transformation {
         ))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Pace {
+    pub scale: f32,
+    pub speed: f32,
+}
+
 pub(crate) fn looped(
     illustration: Illustration,
     kind: IllustrationLoop,
     colors: &EmptyStateColors,
     root: &ElementId,
+    pace: Pace,
 ) -> Div {
     let motion = illustration.motion(kind);
     let (w, h) = illustration.size();
+    let (w, h) = (w * pace.scale, h * pace.scale);
     let unit = (w / motion.view[0]).min(h / motion.view[1]);
     let (fit_w, fit_h) = (motion.view[0] * unit, motion.view[1] * unit);
     let parts = motion.masks.iter().enumerate().map(|(index, mask)| {
@@ -193,7 +201,7 @@ pub(crate) fn looped(
             ElementId::Name(format!("{root}-loop-{index}").into()),
             Animation::new(Duration::from_millis(CLOCK as u64)).repeat(),
             move |svg, delta| {
-                let pose = pose(motion, mask, delta * CLOCK);
+                let pose = pose(motion, mask, delta * CLOCK * pace.speed);
                 svg.opacity(pose.opacity)
                     .with_transformation(transformation(pose, motion.view, unit))
             },

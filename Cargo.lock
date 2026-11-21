@@ -1754,16 +1754,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-empty-states"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
- "gpui-pre",
-]
-
-[[package]]
-name = "gpui-empty-states-showcase"
-version = "0.1.0"
-dependencies = [
- "gpui-empty-states",
  "gpui-pre",
  "gpui-pre-platform",
  "wasm-bindgen",

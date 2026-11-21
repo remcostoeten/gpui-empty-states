@@ -1,3 +1,2 @@
 target
-/Cargo.lock
-/showcase/web/dist
+/web/dist

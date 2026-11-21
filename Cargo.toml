@@ -1,6 +1,6 @@
 [package]
 name = "gpui-empty-states"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Empty states with animated isometric illustrations for GPUI apps"
 license = "MIT"
@@ -10,10 +10,31 @@ homepage = "https://www.remcostoeten.nl/packages/gpui-empty-states"
 documentation = "https://docs.rs/gpui-empty-states"
 keywords = ["gpui", "gui", "empty-state", "components", "illustration"]
 categories = ["gui"]
-include = ["src/**/*", "examples/**/*", "README.md", "LICENSE"]
+include = ["src/**/*", "examples/**/*", "assets/**/*", "README.md", "LICENSE"]
+
+[features]
+editor = ["dep:gpui_platform", "dep:wasm-bindgen"]
+
+[[bin]]
+name = "gpui-empty-states-editor"
+required-features = ["editor"]
 
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", optional = true, features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", optional = true, default-features = false }
+wasm-bindgen = { version = "0.2", optional = true }
+
 [dev-dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

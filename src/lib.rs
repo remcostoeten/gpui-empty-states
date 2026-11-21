@@ -8,11 +8,14 @@
 //!     .description("Create a project or start from a template.")
 //!     .illustration(Illustration::Projects)
 //!     .looping(IllustrationLoop::Float)
+//!     .loop_speed(1.5)
 //!     .action(EmptyStateAction::new("new", "New project").on_click(|_, _, _| {}))
 //!     .action(EmptyStateAction::new("templates", "Explore templates").secondary())
 //! ```
 
 mod colors;
+#[cfg(feature = "editor")]
+pub mod editor;
 mod illustrations;
 mod image;
 mod motion;
@@ -42,6 +45,16 @@ pub enum EmptyStateSize {
     Md,
     /// A full page with a 24px title.
     Lg,
+}
+
+/// How the parts of an [`EmptyState`] come in, set with [`EmptyState::entrance`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmptyStateEntrance {
+    /// Each part fades in while it rises 6px.
+    #[default]
+    Rise,
+    /// Each part fades in where it stands.
+    Fade,
 }
 
 /// The look of an [`EmptyStateAction`].
@@ -186,8 +199,10 @@ pub struct EmptyState {
     guides_title: Option<SharedString>,
     size: EmptyStateSize,
     colors: Option<EmptyStateColors>,
-    animated: bool,
+    entrance: Option<EmptyStateEntrance>,
     looping: Option<IllustrationLoop>,
+    loop_speed: f32,
+    illustration_scale: f32,
 }
 
 impl EmptyState {
@@ -205,8 +220,10 @@ impl EmptyState {
             guides_title: None,
             size: EmptyStateSize::Md,
             colors: None,
-            animated: false,
+            entrance: None,
             looping: None,
+            loop_speed: 1.,
+            illustration_scale: 1.,
         }
     }
 
@@ -271,14 +288,39 @@ impl EmptyState {
     }
 
     /// Fades each part in while it rises 6px, staggered by 40ms, the first time it is shown.
+    /// `animated(true)` is `entrance(EmptyStateEntrance::Rise)`.
     pub fn animated(mut self, animated: bool) -> Self {
-        self.animated = animated;
+        self.entrance = animated.then_some(EmptyStateEntrance::Rise);
+        self
+    }
+
+    /// Brings each part in with the given entrance, staggered by 40ms, the first time it is shown.
+    pub fn entrance(mut self, entrance: EmptyStateEntrance) -> Self {
+        self.entrance = Some(entrance);
         self
     }
 
     /// Keeps the illustration moving in a loop. Stays still when the system asks for reduced motion.
     pub fn looping(mut self, looping: IllustrationLoop) -> Self {
         self.looping = Some(looping);
+        self
+    }
+
+    /// Plays the loop faster or slower: `2.` is twice as fast, `0.5` half as fast. Values of zero
+    /// and below are ignored.
+    pub fn loop_speed(mut self, speed: f32) -> Self {
+        if speed > 0. {
+            self.loop_speed = speed;
+        }
+        self
+    }
+
+    /// Draws the illustration larger or smaller than its own size: `1.5` is one and a half times
+    /// as large. Values of zero and below are ignored.
+    pub fn illustration_scale(mut self, scale: f32) -> Self {
+        if scale > 0. {
+            self.illustration_scale = scale;
+        }
         self
     }
 }
@@ -297,10 +339,22 @@ fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(5)
 }
 
-fn enter(part: Div, root: &ElementId, index: usize, animated: bool) -> AnyElement {
-    if !animated {
-        return part.into_any_element();
+fn lift(entrance: EmptyStateEntrance, delta: f32) -> f32 {
+    match entrance {
+        EmptyStateEntrance::Rise => (1. - delta) * RISE,
+        EmptyStateEntrance::Fade => 0.,
     }
+}
+
+fn enter(
+    part: Div,
+    root: &ElementId,
+    index: usize,
+    entrance: Option<EmptyStateEntrance>,
+) -> AnyElement {
+    let Some(entrance) = entrance else {
+        return part.into_any_element();
+    };
     let delay = STAGGER * index as f32;
     let total = ENTER + delay;
     part.relative()
@@ -308,7 +362,7 @@ fn enter(part: Div, root: &ElementId, index: usize, animated: bool) -> AnyElemen
             ElementId::Name(format!("{root}-enter-{index}").into()),
             gpui::Animation::new(Duration::from_millis(total as u64))
                 .with_easing(move |t| ease_out(((t * total - delay) / ENTER).clamp(0., 1.))),
-            |part, delta| part.opacity(delta).top(px((1. - delta) * RISE)),
+            move |part, delta| part.opacity(delta).top(px(lift(entrance, delta))),
         )
         .into_any_element()
 }
@@ -426,6 +480,100 @@ fn guide(guide: EmptyStateGuide, colors: &EmptyStateColors) -> AnyElement {
         .into_any_element()
 }
 
+fn art(
+    illustration: Illustration,
+    looping: Option<IllustrationLoop>,
+    colors: &EmptyStateColors,
+    root: &ElementId,
+    pace: motion::Pace,
+    cx: &App,
+) -> AnyElement {
+    let (w, h) = illustration.size();
+    match looping.filter(|_| !cx.reduce_motion()) {
+        Some(kind) => motion::looped(illustration, kind, colors, root, pace).into_any_element(),
+        None => img(image::illustration(illustration, colors))
+            .w(px(w * pace.scale))
+            .h(px(h * pace.scale))
+            .flex_none()
+            .into_any_element(),
+    }
+}
+
+/// An illustration on its own, without the text and the actions of an [`EmptyState`].
+///
+/// ```ignore
+/// use gpui_empty_states::{Artwork, Illustration, IllustrationLoop};
+///
+/// Artwork::new("inbox-art", Illustration::Inbox)
+///     .scale(0.5)
+///     .looping(IllustrationLoop::Float)
+/// ```
+#[derive(IntoElement)]
+pub struct Artwork {
+    id: ElementId,
+    illustration: Illustration,
+    colors: Option<EmptyStateColors>,
+    looping: Option<IllustrationLoop>,
+    loop_speed: f32,
+    scale: f32,
+}
+
+impl Artwork {
+    /// An illustration at its own size. The id scopes its loop animation.
+    pub fn new(id: impl Into<ElementId>, illustration: Illustration) -> Self {
+        Self {
+            id: id.into(),
+            illustration,
+            colors: None,
+            looping: None,
+            loop_speed: 1.,
+            scale: 1.,
+        }
+    }
+
+    /// Overrides the palette. Without it, the light or dark palette follows the window appearance.
+    pub fn colors(mut self, colors: EmptyStateColors) -> Self {
+        self.colors = Some(colors);
+        self
+    }
+
+    /// Keeps the illustration moving in a loop. Stays still when the system asks for reduced motion.
+    pub fn looping(mut self, looping: IllustrationLoop) -> Self {
+        self.looping = Some(looping);
+        self
+    }
+
+    /// Plays the loop faster or slower. Values of zero and below are ignored.
+    pub fn loop_speed(mut self, speed: f32) -> Self {
+        if speed > 0. {
+            self.loop_speed = speed;
+        }
+        self
+    }
+
+    /// Draws the illustration larger or smaller than its own size. Values of zero and below are
+    /// ignored.
+    pub fn scale(mut self, scale: f32) -> Self {
+        if scale > 0. {
+            self.scale = scale;
+        }
+        self
+    }
+}
+
+impl RenderOnce for Artwork {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = self
+            .colors
+            .unwrap_or_else(|| EmptyStateColors::for_appearance(window.appearance()));
+        let pace = motion::Pace {
+            scale: self.scale,
+            speed: self.loop_speed,
+        };
+        art(self.illustration, self.looping, &colors, &self.id, pace, cx)
+    }
+}
+
 impl RenderOnce for EmptyState {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = self
@@ -433,7 +581,7 @@ impl RenderOnce for EmptyState {
             .unwrap_or_else(|| EmptyStateColors::for_appearance(window.appearance()));
         let large = self.size == EmptyStateSize::Lg;
         let root = self.id;
-        let animated = self.animated;
+        let entrance = self.entrance;
         let mut index = 0;
         let mut next = || {
             index += 1;
@@ -448,20 +596,16 @@ impl RenderOnce for EmptyState {
             .gap(px(if large { 24. } else { 20. }));
 
         if let Some(illustration) = self.illustration {
-            let (w, h) = illustration.size();
-            let art = match self.looping.filter(|_| !cx.reduce_motion()) {
-                Some(kind) => motion::looped(illustration, kind, &colors, &root).into_any_element(),
-                None => img(image::illustration(illustration, &colors))
-                    .w(px(w))
-                    .h(px(h))
-                    .flex_none()
-                    .into_any_element(),
+            let pace = motion::Pace {
+                scale: self.illustration_scale,
+                speed: self.loop_speed,
             };
+            let art = art(illustration, self.looping, &colors, &root, pace, cx);
             main = main.child(enter(
                 div().flex().justify_center().child(art),
                 &root,
                 next(),
-                animated,
+                entrance,
             ));
         }
 
@@ -491,7 +635,7 @@ impl RenderOnce for EmptyState {
                 }),
             &root,
             next(),
-            animated,
+            entrance,
         ));
 
         if !self.actions.is_empty() || !self.children.is_empty() {
@@ -509,7 +653,7 @@ impl RenderOnce for EmptyState {
                     .children(self.children),
                 &root,
                 next(),
-                animated,
+                entrance,
             ));
         }
 
@@ -521,7 +665,7 @@ impl RenderOnce for EmptyState {
                     .child(link(help, &root, &colors)),
                 &root,
                 next(),
-                animated,
+                entrance,
             ));
         }
 
@@ -543,7 +687,7 @@ impl RenderOnce for EmptyState {
                     ),
                 &root,
                 next(),
-                animated,
+                entrance,
             )
         });
 
@@ -561,5 +705,45 @@ impl RenderOnce for EmptyState {
             .when(!large, |this| this.min_h(px(300.)).px(px(24.)).py(px(48.)))
             .child(main)
             .children(guides)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_rise_entrance_lifts() {
+        assert_eq!(lift(EmptyStateEntrance::Rise, 0.), RISE);
+        assert_eq!(lift(EmptyStateEntrance::Rise, 1.), 0.);
+        assert_eq!(lift(EmptyStateEntrance::Fade, 0.), 0.);
+    }
+
+    #[test]
+    fn speed_and_scale_ignore_zero_and_below() {
+        let state = EmptyState::new("state", "Title")
+            .loop_speed(0.)
+            .illustration_scale(-1.);
+        assert_eq!(state.loop_speed, 1.);
+        assert_eq!(state.illustration_scale, 1.);
+        let state = state.loop_speed(2.).illustration_scale(1.5);
+        assert_eq!(state.loop_speed, 2.);
+        assert_eq!(state.illustration_scale, 1.5);
+    }
+
+    #[test]
+    fn artwork_ignores_a_scale_of_zero_and_below() {
+        let art = Artwork::new("art", Illustration::Inbox)
+            .scale(0.)
+            .loop_speed(-2.);
+        assert_eq!((art.scale, art.loop_speed), (1., 1.));
+        assert_eq!(art.scale(0.5).scale, 0.5);
+    }
+
+    #[test]
+    fn animated_is_the_rise_entrance() {
+        let state = EmptyState::new("state", "Title").animated(true);
+        assert_eq!(state.entrance, Some(EmptyStateEntrance::Rise));
+        assert_eq!(state.animated(false).entrance, None);
     }
 }
