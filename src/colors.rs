@@ -13,6 +13,10 @@ pub struct EmptyStateColors {
     pub border: Rgba,
     /// Faces of the illustrations and secondary buttons. Defaults to the background.
     pub surface: Rgba,
+    /// The color of the moving part of each illustration, such as the top card of Records or the
+    /// lens of Search. Without it the illustrations use the foreground alone, except for the
+    /// status dots of Terminal and Pipeline and the shear line of Lock, which are orange.
+    pub accent: Option<Rgba>,
 }
 
 impl EmptyStateColors {
@@ -30,6 +34,7 @@ impl EmptyStateColors {
             muted: muted.into(),
             border: border.into(),
             surface: background,
+            accent: None,
         }
     }
 
@@ -37,6 +42,16 @@ impl EmptyStateColors {
     pub fn surface(mut self, surface: impl Into<Rgba>) -> Self {
         self.surface = surface.into();
         self
+    }
+
+    /// Draws the moving part of each illustration in the given color.
+    pub fn accent(mut self, accent: impl Into<Rgba>) -> Self {
+        self.accent = Some(accent.into());
+        self
+    }
+
+    pub(crate) fn signal(&self) -> Rgba {
+        self.accent.unwrap_or(rgb(0xff8c3c))
     }
 
     /// The default light palette.

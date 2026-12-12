@@ -7,6 +7,7 @@
 //! gpui-empty-states-editor
 //! ```
 
+mod source;
 mod syntax;
 
 use syntax::Language;
@@ -16,9 +17,11 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Div, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, StyledText, Window, WindowBounds, WindowOptions, div, px, size,
+    App, AppContext, Bounds, ClipboardItem, Context, CursorStyle, Div, FontWeight,
+    InteractiveElement, IntoElement, ListHorizontalSizingBehavior, MouseButton, MouseMoveEvent,
+    ParentElement, Render, Rgba, ScrollStrategy, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledText, UniformListScrollHandle, Window, WindowBounds,
+    WindowOptions, div, px, size, uniform_list,
 };
 
 use crate::{
@@ -30,6 +33,13 @@ const NARROW: f32 = 980.;
 const PHONE: f32 = 560.;
 const THUMB: f32 = 0.5;
 const COPIED: u64 = 1500;
+const RAIL: (f32, f32, f32) = (264., 180., 440.);
+const PANEL: (f32, f32, f32) = (328., 260., 560.);
+const SOURCE: (f32, f32, f32) = (230., 60., 640.);
+const SOURCE_HEADER: f32 = 46.;
+const STAGE_MIN: f32 = 240.;
+const MODE_ROW: f32 = 44.;
+const FILES: f32 = 190.;
 const WRAP: usize = 72;
 const INSTALL: &str = "\
 # From nothing to a window with this empty state.
@@ -148,6 +158,168 @@ fn sample(illustration: Illustration) -> Sample {
             "Add a secret to share it with your deployments.",
             "Add secret",
         ),
+        Illustration::Organizations => (
+            "organizations",
+            "Enable organizations",
+            "Let users create organizations and manage members.",
+            "Enable organizations",
+        ),
+        Illustration::FileSources => (
+            "file-sources",
+            "No file sources are linked",
+            "Link a storage workspace to start receiving files.",
+            "Link storage",
+        ),
+        Illustration::Candles => (
+            "positions",
+            "No open positions",
+            "Open a long or a short and it shows up here.",
+            "Open a position",
+        ),
+        Illustration::Coins => (
+            "wallet",
+            "No funds in this wallet",
+            "Deposit paper money to place your first trade.",
+            "Deposit funds",
+        ),
+        Illustration::OrderBook => (
+            "order-book",
+            "No open orders",
+            "A limit order waits here until the price reaches it.",
+            "Place a limit order",
+        ),
+        Illustration::Tray => (
+            "messages",
+            "No new messages",
+            "Messages from your team appear here.",
+            "Invite your team",
+        ),
+        Illustration::Tiles => (
+            "workspace-search",
+            "No results for \u{201c}q3 plan\u{201d}",
+            "This workspace has no match. Search the other ones too.",
+            "Search all workspaces",
+        ),
+        Illustration::KeyCard => (
+            "credentials",
+            "No credentials saved",
+            "Save a key to use it in your scripts and servers.",
+            "Save key",
+        ),
+        Illustration::Terminal => (
+            "deployments",
+            "Nothing deployed yet",
+            "Push to main to start the first build. Its logs appear here.",
+            "Read deploy guide",
+        ),
+        Illustration::Envelope => (
+            "mail",
+            "No unread mail",
+            "New mail appears here as it arrives.",
+            "Write mail",
+        ),
+        Illustration::Query => (
+            "query",
+            "No rows returned",
+            "Check the conditions, or query a longer period.",
+            "Edit query",
+        ),
+        Illustration::Token => (
+            "access-tokens",
+            "No access tokens yet",
+            "Create a token to call the API from your own code.",
+            "Create token",
+        ),
+        Illustration::Pipeline => (
+            "pipeline",
+            "No pipeline runs yet",
+            "Push to main, or start the first run yourself.",
+            "Run pipeline",
+        ),
+        Illustration::Lens => (
+            "filters",
+            "No items match these filters",
+            "Remove a filter to see more items.",
+            "Clear filters",
+        ),
+        Illustration::Chimes => (
+            "notifications",
+            "No new notifications",
+            "Mentions, replies and review requests appear here.",
+            "Notification settings",
+        ),
+        Illustration::Lock => (
+            "vault",
+            "No secrets stored yet",
+            "Add a secret to share it with your deployments.",
+            "Add secret",
+        ),
+        Illustration::FlipBoard => (
+            "releases",
+            "No releases yet",
+            "Draft a release to publish your first version.",
+            "Draft release",
+        ),
+        Illustration::Members => (
+            "members",
+            "No one else here yet",
+            "Invite people to work on this project with you.",
+            "Invite people",
+        ),
+        Illustration::Invoices => (
+            "invoices",
+            "No invoices yet",
+            "Your first invoice appears here after the trial ends.",
+            "Add billing details",
+        ),
+        Illustration::Integrations => (
+            "integrations",
+            "Nothing connected",
+            "Connect a tool to bring its data into this workspace.",
+            "Browse integrations",
+        ),
+        Illustration::Photos => (
+            "photos",
+            "No photos yet",
+            "Add photos, or drop them anywhere on this page.",
+            "Add photos",
+        ),
+        Illustration::Bookmarks => (
+            "bookmarks",
+            "Nothing saved",
+            "Bookmark a page and it waits for you here.",
+            "Browse pages",
+        ),
+        Illustration::Backups => (
+            "backups",
+            "No backups yet",
+            "Run one now, or set a schedule to run them every night.",
+            "Run a backup",
+        ),
+        Illustration::Places => (
+            "places",
+            "No places saved",
+            "Search for an address, or drop a pin on the map.",
+            "Drop a pin",
+        ),
+        Illustration::Cart => (
+            "cart",
+            "Your cart is empty",
+            "Items you add stay here for 30 days.",
+            "Continue shopping",
+        ),
+        Illustration::Domains => (
+            "domains",
+            "No domains added",
+            "Add a domain you own and point its DNS here.",
+            "Add domain",
+        ),
+        Illustration::Recordings => (
+            "recordings",
+            "No recordings yet",
+            "Record a call and its transcript appears here.",
+            "Start recording",
+        ),
     };
     Sample {
         id,
@@ -168,6 +340,7 @@ enum Setting {
     Actions,
     Link,
     Guides,
+    Copying(bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -201,6 +374,10 @@ const LOOPS: Options = &[
     ("Pulse", Setting::Loop(Some(IllustrationLoop::Pulse))),
 ];
 const SCALES: [f32; 4] = [0.75, 1., 1.5, 2.];
+const MODES: Options = &[
+    ("Crate", Setting::Copying(false)),
+    ("Copy source", Setting::Copying(true)),
+];
 const SPEEDS: [f32; 4] = [0.5, 1., 2., 4.];
 const PARTS: [(&str, Setting); 3] = [
     ("Actions", Setting::Actions),
@@ -229,13 +406,28 @@ struct Editor {
     guides: bool,
     replay: usize,
     copied: bool,
+    copied_all: bool,
+    copying: bool,
+    file: usize,
+    scroll: UniformListScrollHandle,
     hovered: Option<Illustration>,
     tab: Tab,
     open: bool,
+    rail: f32,
+    panel: f32,
+    source: f32,
+    drag: Option<Edge>,
 }
 
-fn import(names: &[&str]) -> String {
-    let one = format!("use gpui_empty_states::{{{}}};", names.join(", "));
+#[derive(Clone, Copy, PartialEq)]
+enum Edge {
+    Rail,
+    Panel,
+    Source,
+}
+
+fn import(names: &[&str], module: &str) -> String {
+    let one = format!("use {module}::{{{}}};", names.join(", "));
     if one.len() <= WRAP {
         return one;
     }
@@ -257,7 +449,7 @@ fn import(names: &[&str]) -> String {
         .map(|row| format!("    {row}"))
         .collect::<Vec<_>>()
         .join("\n");
-    format!("use gpui_empty_states::{{\n{body}\n}};")
+    format!("use {module}::{{\n{body}\n}};")
 }
 
 fn number(value: f32) -> String {
@@ -283,9 +475,103 @@ impl Editor {
             guides: true,
             replay: 0,
             copied: false,
+            copied_all: false,
+            copying: false,
+            file: 0,
+            scroll: UniformListScrollHandle::new(),
             hovered: None,
             tab: Tab::Snippet,
             open: true,
+            rail: RAIL.0,
+            panel: PANEL.0,
+            source: SOURCE.0,
+            drag: None,
+        }
+    }
+
+    fn resize(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(edge) = self.drag else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            cx.notify();
+            return;
+        }
+        let view = window.viewport_size();
+        let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
+        let (width, height) = (f32::from(view.width), f32::from(view.height));
+        match edge {
+            Edge::Rail => {
+                let most = RAIL.2.min(width - self.panel - STAGE_MIN);
+                self.rail = x.clamp(RAIL.1, most.max(RAIL.1));
+            }
+            Edge::Panel => {
+                let most = PANEL.2.min(width - self.rail - STAGE_MIN);
+                self.panel = (width - x).clamp(PANEL.1, most.max(PANEL.1));
+            }
+            Edge::Source => {
+                let chrome = self.chrome();
+                let most = SOURCE.2.min(height - chrome - STAGE_MIN);
+                self.source = (height - y - chrome).clamp(SOURCE.1, most.max(SOURCE.1));
+            }
+        }
+        cx.notify();
+    }
+
+    fn chrome(&self) -> f32 {
+        if self.tab == Tab::Install {
+            SOURCE_HEADER + MODE_ROW
+        } else {
+            SOURCE_HEADER
+        }
+    }
+
+    fn handle(
+        &self,
+        edge: Edge,
+        colors: EmptyStateColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.drag == Some(edge);
+        let line = if active {
+            blend(colors.border, colors.foreground, 0.5)
+        } else {
+            colors.border
+        };
+        let wash = blend(colors.background, colors.foreground, 0.08);
+        let (id, vertical) = match edge {
+            Edge::Rail => ("resize-rail", true),
+            Edge::Panel => ("resize-panel", true),
+            Edge::Source => ("resize-source", false),
+        };
+        let handle = div()
+            .id(id)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(active, |handle| handle.bg(wash))
+            .hover(move |style| style.bg(wash))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.drag = Some(edge);
+                    cx.notify();
+                }),
+            );
+        if vertical {
+            handle
+                .w(px(5.))
+                .h_full()
+                .cursor(CursorStyle::ResizeColumn)
+                .child(div().w(px(1.)).h_full().bg(line))
+        } else {
+            handle
+                .h(px(5.))
+                .w_full()
+                .cursor(CursorStyle::ResizeRow)
+                .child(div().h(px(1.)).w_full().bg(line))
         }
     }
 
@@ -300,6 +586,7 @@ impl Editor {
             Setting::Actions => self.actions,
             Setting::Link => self.link,
             Setting::Guides => self.guides,
+            Setting::Copying(copying) => self.copying == copying,
         }
     }
 
@@ -317,6 +604,10 @@ impl Editor {
             Setting::Actions => self.actions = !self.actions,
             Setting::Link => self.link = !self.link,
             Setting::Guides => self.guides = !self.guides,
+            Setting::Copying(copying) => {
+                self.copying = copying;
+                self.file = 0;
+            }
         }
     }
 
@@ -422,7 +713,27 @@ impl Editor {
     fn snippet(&self) -> String {
         let (mut imports, lines) = self.builder();
         imports.sort_unstable();
-        format!("{}\n\n{}", import(&imports), lines.join("\n"))
+        format!(
+            "{}\n\n{}",
+            import(&imports, self.module()),
+            lines.join("\n")
+        )
+    }
+
+    fn module(&self) -> &'static str {
+        if self.copying {
+            source::MODULE
+        } else {
+            "gpui_empty_states"
+        }
+    }
+
+    fn mod_line(&self) -> &'static str {
+        if self.copying {
+            "mod empty_states;\n"
+        } else {
+            ""
+        }
     }
 
     fn app(&self) -> String {
@@ -440,7 +751,7 @@ use gpui::{{
     App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled, Window,
     WindowBounds, WindowOptions, div, px, size,
 }};
-{}
+{}{}
 
 struct Demo;
 
@@ -473,21 +784,29 @@ fn main() {{
         cx.activate(true);
     }});
 }}",
-            import(&imports)
+            self.mod_line(),
+            import(&imports, self.module())
         )
     }
 
     fn text(&self) -> String {
         match self.tab {
+            Tab::Install if self.copying => source::files()[self.file].text.clone(),
             Tab::Install => INSTALL.to_string(),
             Tab::App => self.app(),
             Tab::Snippet => self.snippet(),
         }
     }
 
-    fn copy(&mut self, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(self.text()));
-        self.copied = true;
+    fn copy(&mut self, all: bool, cx: &mut Context<Self>) {
+        let text = if all {
+            source::everything()
+        } else {
+            self.text()
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied = !all;
+        self.copied_all = all;
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -495,6 +814,7 @@ fn main() {{
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.copied = false;
+                this.copied_all = false;
                 cx.notify();
             });
         })
@@ -581,13 +901,11 @@ fn main() {{
                 .on_click(move |_, _, cx| cx.open_url(url))
         });
         div()
-            .w(px(264.))
+            .w(px(self.rail))
             .h_full()
             .flex()
             .flex_col()
             .flex_none()
-            .border_r_1()
-            .border_color(colors.border)
             .child(
                 div()
                     .flex()
@@ -903,7 +1221,141 @@ fn main() {{
             .child(palette)
     }
 
-    fn source(&self, colors: EmptyStateColors, cx: &mut Context<Self>) -> Div {
+    fn modes(&self, colors: EmptyStateColors, cx: &mut Context<Self>) -> Div {
+        let note = if self.copying {
+            format!(
+                "Put these in {}/ and add `mod empty_states;` to main.rs",
+                source::FOLDER
+            )
+        } else {
+            String::new()
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .h(px(MODE_ROW))
+            .px(px(16.))
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .w(px(220.))
+                    .child(self.segments("mode", MODES, colors, cx)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(px(11.5))
+                    .text_color(colors.muted)
+                    .child(note),
+            )
+    }
+
+    fn files(&self, colors: EmptyStateColors, cx: &mut Context<Self>) -> Div {
+        let dark = self.dark;
+        let index = self.file;
+        let rows = source::files().iter().enumerate().map(|(at, file)| {
+            let on = at == index;
+            div()
+                .id(SharedString::from(format!("file-{}", file.name)))
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_family("Geist Mono")
+                .text_size(px(11.5))
+                .when(on, |row| row.bg(colors.border))
+                .when(!on, |row| {
+                    row.text_color(colors.muted)
+                        .hover(move |style| style.text_color(colors.foreground))
+                })
+                .child(file.name)
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(colors.muted)
+                        .child(format!("{}", file.lines)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.file = at;
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }))
+        });
+        let list = uniform_list(
+            "source-lines",
+            source::files()[index].lines,
+            move |range, _, _| {
+                let file = &source::files()[index];
+                file.text
+                    .lines()
+                    .skip(range.start)
+                    .take(range.len())
+                    .map(|line| {
+                        let line = source::shown(line).replace(' ', "\u{a0}");
+                        let marks = syntax::highlights(&line, Language::Rust, dark);
+                        div()
+                            .h(px(19.))
+                            .whitespace_nowrap()
+                            .child(StyledText::new(line).with_highlights(marks))
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
+        .track_scroll(&self.scroll)
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(Some(source::files()[index].widest))
+        .size_full();
+        div()
+            .flex()
+            .h(px(self.source))
+            .border_t_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .id("files")
+                    .w(px(FILES))
+                    .h_full()
+                    .flex_none()
+                    .overflow_y_scroll()
+                    .border_r_1()
+                    .border_color(colors.border)
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .pb(px(6.))
+                            .text_size(px(11.))
+                            .text_color(colors.muted)
+                            .child(format!("{}/", source::FOLDER)),
+                    )
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .font_family("Geist Mono")
+                    .text_size(px(12.))
+                    .line_height(px(19.))
+                    .child(list),
+            )
+    }
+
+    fn source(&self, colors: EmptyStateColors, framed: bool, cx: &mut Context<Self>) -> Div {
         let dark = self.dark;
         let language = match self.tab {
             Tab::Install => Language::Shell,
@@ -932,17 +1384,30 @@ fn main() {{
         });
         let copy = chip("copy".into(), colors, false)
             .child(if self.copied { "Copied" } else { "Copy" })
-            .on_click(cx.listener(|this, _, _, cx| this.copy(cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.copy(false, cx)));
+        let everything = chip("copy-all".into(), colors, false)
+            .child(if self.copied_all {
+                "Copied"
+            } else {
+                "Copy all"
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.copy(true, cx)));
+        let installing = self.tab == Tab::Install;
+        let copying = installing && self.copying;
         let toggle = chip("toggle".into(), colors, false)
             .child(if self.open { "Hide" } else { "Show" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.open = !this.open;
                 cx.notify();
             }));
-        let lines = self.text().lines().map(String::from).collect::<Vec<_>>();
+        let lines = if copying {
+            Vec::new()
+        } else {
+            self.text().lines().map(String::from).collect::<Vec<_>>()
+        };
         let body = div()
             .id("source")
-            .h(px(230.))
+            .h(px(self.source))
             .overflow_scroll()
             .px(px(16.))
             .pb(px(12.))
@@ -961,8 +1426,9 @@ fn main() {{
             .flex()
             .flex_col()
             .flex_none()
-            .border_t_1()
-            .border_color(colors.border)
+            .when(framed, |panel| {
+                panel.border_t_1().border_color(colors.border)
+            })
             .child(
                 div()
                     .flex()
@@ -971,9 +1437,22 @@ fn main() {{
                     .px(px(16.))
                     .py(px(8.))
                     .child(div().flex().gap(px(18.)).children(tabs))
-                    .child(div().flex().gap(px(6.)).child(copy).child(toggle)),
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(copy)
+                            .when(copying, |row| row.child(everything))
+                            .child(toggle),
+                    ),
             )
-            .when(self.open, |panel| panel.child(body))
+            .when(self.open && installing, |panel| {
+                panel.child(self.modes(colors, cx))
+            })
+            .when(self.open && copying, |panel| {
+                panel.child(self.files(colors, cx))
+            })
+            .when(self.open && !copying, |panel| panel.child(body))
     }
 }
 
@@ -1079,36 +1558,50 @@ impl Render for Editor {
                         .border_color(colors.border)
                         .child(self.inspector(colors, columns, cx)),
                 )
-                .child(self.source(colors, cx));
+                .child(self.source(colors, true, cx));
         }
-        root.child(self.rail(colors, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id("stage")
-                            .flex_1()
-                            .overflow_y_scroll()
-                            .child(stage.min_h_full()),
-                    )
-                    .child(self.source(colors, cx)),
-            )
-            .child(
-                div()
-                    .id("panel")
-                    .w(px(328.))
-                    .h_full()
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .border_l_1()
-                    .border_color(colors.border)
-                    .child(self.inspector(colors, 1, cx)),
-            )
+        root.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            this.resize(event, window, cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.drag.take().is_some() {
+                    cx.notify();
+                }
+            }),
+        )
+        .child(self.rail(colors, cx))
+        .child(self.handle(Edge::Rail, colors, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("stage")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .child(stage.min_h_full()),
+                )
+                .when(self.open, |column| {
+                    column.child(self.handle(Edge::Source, colors, cx))
+                })
+                .child(self.source(colors, !self.open, cx)),
+        )
+        .child(self.handle(Edge::Panel, colors, cx))
+        .child(
+            div()
+                .id("panel")
+                .w(px(self.panel))
+                .h_full()
+                .flex_none()
+                .overflow_y_scroll()
+                .child(self.inspector(colors, 1, cx)),
+        )
     }
 }
 

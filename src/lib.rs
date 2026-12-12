@@ -12,6 +12,24 @@
 //!     .action(EmptyStateAction::new("new", "New project").on_click(|_, _, _| {}))
 //!     .action(EmptyStateAction::new("templates", "Explore templates").secondary())
 //! ```
+//!
+//! A compact state for a dropdown or a table, aligned to the start, with a branded illustration
+//! that only moves under the pointer:
+//!
+//! ```ignore
+//! use gpui_empty_states::{
+//!     EmptyState, EmptyStateAction, EmptyStateAlign, EmptyStateColors, EmptyStateSize,
+//!     Illustration, IllustrationPlay,
+//! };
+//!
+//! EmptyState::new("results", "No results")
+//!     .size(EmptyStateSize::Sm)
+//!     .align(EmptyStateAlign::Start)
+//!     .illustration(Illustration::Search)
+//!     .play(IllustrationPlay::Hover)
+//!     .colors(EmptyStateColors::dark().accent(gpui::rgb(0x3b82f6)))
+//!     .action(EmptyStateAction::new("new", "New project").shortcut("⌘N").loading(true))
+//! ```
 
 mod colors;
 #[cfg(feature = "editor")]
@@ -21,6 +39,7 @@ mod image;
 mod motion;
 mod motions;
 
+use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -28,23 +47,39 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement,
     IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, img, px, relative,
+    Transformation, Window, div, img, px, radians, relative, svg,
 };
 
 pub use colors::EmptyStateColors;
 pub use illustrations::Illustration;
-pub use motion::IllustrationLoop;
+pub use motion::{IllustrationLoop, IllustrationPlay};
+
+use motion::{Hover, Playback, Presses, Subject};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type PressHandler = Rc<dyn Fn(&mut App)>;
 
-/// The two layouts of an [`EmptyState`].
+/// The three layouts of an [`EmptyState`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EmptyStateSize {
+    /// An inline state with a 14px title, smaller buttons and the illustration at 60%, for
+    /// dropdowns, search results, table rows and narrow panels.
+    Sm,
     /// A compact panel with a 16px title, for lists, tables and side panels.
     #[default]
     Md,
     /// A full page with a 24px title.
     Lg,
+}
+
+/// How the parts of an [`EmptyState`] line up, set with [`EmptyState::align`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmptyStateAlign {
+    /// Every part is centered.
+    #[default]
+    Center,
+    /// Every part starts at the left edge, for side panels and rows of a list.
+    Start,
 }
 
 /// How the parts of an [`EmptyState`] come in, set with [`EmptyState::entrance`].
@@ -74,6 +109,8 @@ pub struct EmptyStateAction {
     icon: Option<AnyElement>,
     variant: ActionVariant,
     disabled: bool,
+    loading: bool,
+    shortcut: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -86,6 +123,8 @@ impl EmptyStateAction {
             icon: None,
             variant: ActionVariant::Primary,
             disabled: false,
+            loading: false,
+            shortcut: None,
             on_click: None,
         }
     }
@@ -111,6 +150,18 @@ impl EmptyStateAction {
     /// Dims the button and ignores clicks.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Shows a spinner in place of the icon and ignores clicks, for work started by the button.
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
+    /// Shows a key hint after the label, such as `"⌘N"` or `"Ctrl+N"`.
+    pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(keys.into());
         self
     }
 
@@ -198,9 +249,11 @@ pub struct EmptyState {
     guides: Vec<EmptyStateGuide>,
     guides_title: Option<SharedString>,
     size: EmptyStateSize,
+    align: EmptyStateAlign,
     colors: Option<EmptyStateColors>,
     entrance: Option<EmptyStateEntrance>,
     looping: Option<IllustrationLoop>,
+    play: Option<IllustrationPlay>,
     loop_speed: f32,
     illustration_scale: f32,
 }
@@ -219,9 +272,11 @@ impl EmptyState {
             guides: Vec::new(),
             guides_title: None,
             size: EmptyStateSize::Md,
+            align: EmptyStateAlign::Center,
             colors: None,
             entrance: None,
             looping: None,
+            play: None,
             loop_speed: 1.,
             illustration_scale: 1.,
         }
@@ -275,9 +330,15 @@ impl EmptyState {
         self
     }
 
-    /// Picks the compact or the full-page layout.
+    /// Picks the inline, the compact or the full-page layout.
     pub fn size(mut self, size: EmptyStateSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Centers every part, or lines them up at the left edge.
+    pub fn align(mut self, align: EmptyStateAlign) -> Self {
+        self.align = align;
         self
     }
 
@@ -300,9 +361,19 @@ impl EmptyState {
         self
     }
 
-    /// Keeps the illustration moving in a loop. Stays still when the system asks for reduced motion.
+    /// Keeps the illustration moving in a loop.
+    ///
+    /// Members, Invoices, Integrations, Photos, Bookmarks, Backups, Places, Cart, Domains and
+    /// Recordings also answer a click on a primary action once, and then go on with the loop.
     pub fn looping(mut self, looping: IllustrationLoop) -> Self {
         self.looping = Some(looping);
+        self
+    }
+
+    /// Sets when the loop plays: always, while the pointer is over the empty state, or once.
+    /// Plays the default loop when no loop is set.
+    pub fn play(mut self, play: IllustrationPlay) -> Self {
+        self.play = Some(play);
         self
     }
 
@@ -334,6 +405,77 @@ impl ParentElement for EmptyState {
 const ENTER: f32 = 220.;
 const STAGGER: f32 = 40.;
 const RISE: f32 = 6.;
+const SPIN: u64 = 800;
+const SPINNER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M8 1.75a6.25 6.25 0 1 1-6.25 6.25" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round"/></svg>"##;
+
+struct Metrics {
+    title: f32,
+    title_leading: f32,
+    description: f32,
+    description_width: f32,
+    stack_gap: f32,
+    sections_gap: f32,
+    guides_text: f32,
+    art_scale: f32,
+    button: ButtonMetrics,
+}
+
+#[derive(Clone, Copy)]
+struct ButtonMetrics {
+    height: f32,
+    padding: f32,
+    text: f32,
+    gap: f32,
+}
+
+fn metrics(size: EmptyStateSize) -> Metrics {
+    let regular = ButtonMetrics {
+        height: 36.,
+        padding: 16.,
+        text: 14.,
+        gap: 8.,
+    };
+    match size {
+        EmptyStateSize::Sm => Metrics {
+            title: 14.,
+            title_leading: 1.4,
+            description: 13.,
+            description_width: 320.,
+            stack_gap: 14.,
+            sections_gap: 24.,
+            guides_text: 12.,
+            art_scale: 0.6,
+            button: ButtonMetrics {
+                height: 28.,
+                padding: 10.,
+                text: 13.,
+                gap: 6.,
+            },
+        },
+        EmptyStateSize::Md => Metrics {
+            title: 16.,
+            title_leading: 1.4,
+            description: 14.,
+            description_width: 384.,
+            stack_gap: 20.,
+            sections_gap: 40.,
+            guides_text: 12.,
+            art_scale: 1.,
+            button: regular,
+        },
+        EmptyStateSize::Lg => Metrics {
+            title: 24.,
+            title_leading: 1.25,
+            description: 14.,
+            description_width: 400.,
+            stack_gap: 24.,
+            sections_gap: 96.,
+            guides_text: 14.,
+            art_scale: 1.,
+            button: regular,
+        },
+    }
+}
 
 fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(5)
@@ -367,7 +509,45 @@ fn enter(
         .into_any_element()
 }
 
-fn action(button: EmptyStateAction, colors: &EmptyStateColors) -> AnyElement {
+fn spinner(id: &ElementId, color: gpui::Rgba, size: f32) -> AnyElement {
+    svg()
+        .data(SPINNER.as_bytes())
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+        .with_animation(
+            ElementId::Name(format!("{id}-spinner").into()),
+            gpui::Animation::new(Duration::from_millis(SPIN)).repeat(),
+            |spinner, delta| {
+                spinner.with_transformation(Transformation::rotate(radians(delta * TAU)))
+            },
+        )
+        .into_any_element()
+}
+
+fn keys(keys: SharedString, fg: gpui::Rgba, bg: gpui::Rgba, text: f32) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .flex_none()
+        .h(px(text + 6.))
+        .px(px(5.))
+        .rounded(px(4.))
+        .bg(colors::mix(fg, bg, 0.12))
+        .text_color(colors::mix(fg, bg, 0.7))
+        .text_size(px(text - 2.))
+        .line_height(px(text - 2.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(keys)
+        .into_any_element()
+}
+
+fn action(
+    button: EmptyStateAction,
+    colors: &EmptyStateColors,
+    size: ButtonMetrics,
+    press: Option<PressHandler>,
+) -> AnyElement {
     let primary = button.variant == ActionVariant::Primary;
     let (bg, fg, border, hover) = if primary {
         (
@@ -385,39 +565,58 @@ fn action(button: EmptyStateAction, colors: &EmptyStateColors) -> AnyElement {
         )
     };
     let disabled = button.disabled;
+    let loading = button.loading;
+    let idle = !disabled && !loading;
+    let lead = if loading {
+        Some(spinner(&button.id, fg, size.text))
+    } else {
+        button
+            .icon
+            .map(|icon| div().flex().flex_none().child(icon).into_any_element())
+    };
     div()
         .id(button.id)
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(8.))
-        .min_h(px(36.))
-        .px(px(16.))
-        .py(px(8.))
+        .gap(px(size.gap))
+        .min_h(px(size.height))
+        .px(px(size.padding))
         .rounded(px(6.))
         .border_1()
         .border_color(border)
         .bg(bg)
         .text_color(fg)
-        .text_size(px(14.))
-        .line_height(px(14.))
+        .text_size(px(size.text))
+        .line_height(px(size.text))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .when(disabled, |this| this.opacity(0.5))
-        .when(!disabled, |this| {
+        .when(idle, |this| {
             this.cursor_pointer().hover(move |style| {
                 style
                     .bg(hover)
                     .border_color(if primary { hover } else { border })
             })
         })
-        .when_some(button.icon, |this, icon| {
-            this.child(div().flex().flex_none().child(icon))
-        })
+        .children(lead)
         .child(button.label)
-        .when_some(button.on_click.filter(|_| !disabled), |this, handler| {
-            this.on_click(move |event, window, cx| handler(event, window, cx))
+        .when_some(button.shortcut, |this, shortcut| {
+            this.child(keys(shortcut, fg, bg, size.text))
         })
+        .when(
+            idle && (button.on_click.is_some() || press.is_some()),
+            |this| {
+                this.on_click(move |event, window, cx| {
+                    if let Some(press) = &press {
+                        press(cx);
+                    }
+                    if let Some(handler) = &button.on_click {
+                        handler(event, window, cx);
+                    }
+                })
+            },
+        )
         .into_any_element()
 }
 
@@ -480,17 +679,127 @@ fn guide(guide: EmptyStateGuide, colors: &EmptyStateColors) -> AnyElement {
         .into_any_element()
 }
 
+struct Motion {
+    looping: Option<IllustrationLoop>,
+    play: IllustrationPlay,
+    pace: motion::Pace,
+}
+
+impl Motion {
+    fn new(
+        looping: Option<IllustrationLoop>,
+        play: Option<IllustrationPlay>,
+        pace: motion::Pace,
+    ) -> Self {
+        Self {
+            looping: looping.or(play.map(|_| IllustrationLoop::default())),
+            play: play.unwrap_or_default(),
+            pace,
+        }
+    }
+
+    fn subject(&self, illustration: Illustration) -> Option<Subject> {
+        let kind = self.looping?;
+        illustration.response()?;
+        Some(Subject {
+            illustration,
+            kind,
+            play: self.play,
+            speed: self.pace.speed,
+        })
+    }
+
+    fn hover_round(&self, illustration: Illustration) -> Option<Duration> {
+        let kind = self.looping?;
+        (self.play == IllustrationPlay::Hover)
+            .then(|| motion::round_time(illustration, kind, self.pace.speed))
+    }
+}
+
+fn hover_state(root: &ElementId, window: &mut Window, cx: &mut App) -> gpui::Entity<Hover> {
+    window.use_keyed_state(
+        ElementId::Name(format!("{root}-hover").into()),
+        cx,
+        |_, _| Hover::default(),
+    )
+}
+
+fn press_handler(
+    subject: Subject,
+    presses: gpui::Entity<Presses>,
+    hover: Option<gpui::Entity<Hover>>,
+) -> PressHandler {
+    Rc::new(move |cx| {
+        let hovered = hover
+            .as_ref()
+            .map_or(0., |hover| hover.read(cx).looped_for());
+        presses.update(cx, |presses, cx| {
+            presses.press(&subject, hovered, cx);
+            cx.notify();
+        });
+    })
+}
+
+fn watch_hover(
+    element: gpui::Stateful<Div>,
+    hover: gpui::Entity<Hover>,
+    round: Duration,
+) -> gpui::Stateful<Div> {
+    let exit = hover.clone();
+    element
+        .on_hover(move |hovered, _, cx| {
+            let hovered = *hovered;
+            hover.update(cx, |state, cx| {
+                if hovered {
+                    state.enter(cx);
+                } else {
+                    state.leave(round);
+                }
+                cx.notify();
+            });
+        })
+        .on_mouse_exit(move |_, _, cx| {
+            exit.update(cx, |state, cx| {
+                state.leave(round);
+                cx.notify();
+            });
+        })
+}
+
 fn art(
     illustration: Illustration,
-    looping: Option<IllustrationLoop>,
+    motion: &Motion,
+    hover: Option<&gpui::Entity<Hover>>,
+    presses: Option<&gpui::Entity<Presses>>,
     colors: &EmptyStateColors,
     root: &ElementId,
-    pace: motion::Pace,
     cx: &App,
 ) -> AnyElement {
     let (w, h) = illustration.size();
-    match looping.filter(|_| !cx.reduce_motion()) {
-        Some(kind) => motion::looped(illustration, kind, colors, root, pace).into_any_element(),
+    let pace = motion.pace;
+    let moving = motion.looping;
+    let playback = match (motion.play, hover) {
+        (IllustrationPlay::Always, _) => Playback::Free,
+        (IllustrationPlay::Once, _) => Playback::Once,
+        (IllustrationPlay::Hover, Some(hover)) => hover.read(cx).playback(),
+        (IllustrationPlay::Hover, None) => Playback::Still,
+    };
+    match moving {
+        Some(kind) => {
+            let presses = presses.map(|presses| presses.read(cx));
+            motion::looped(illustration, kind, colors, root, pace, playback, presses)
+                .into_any_element()
+        }
+        None if colors.accent.is_some() => motion::looped(
+            illustration,
+            motion.looping.unwrap_or_default(),
+            colors,
+            root,
+            pace,
+            Playback::Still,
+            None,
+        )
+        .into_any_element(),
         None => img(image::illustration(illustration, colors))
             .w(px(w * pace.scale))
             .h(px(h * pace.scale))
@@ -514,6 +823,7 @@ pub struct Artwork {
     illustration: Illustration,
     colors: Option<EmptyStateColors>,
     looping: Option<IllustrationLoop>,
+    play: Option<IllustrationPlay>,
     loop_speed: f32,
     scale: f32,
 }
@@ -526,6 +836,7 @@ impl Artwork {
             illustration,
             colors: None,
             looping: None,
+            play: None,
             loop_speed: 1.,
             scale: 1.,
         }
@@ -537,9 +848,16 @@ impl Artwork {
         self
     }
 
-    /// Keeps the illustration moving in a loop. Stays still when the system asks for reduced motion.
+    /// Keeps the illustration moving in a loop.
     pub fn looping(mut self, looping: IllustrationLoop) -> Self {
         self.looping = Some(looping);
+        self
+    }
+
+    /// Sets when the loop plays: always, while the pointer is over the illustration, or once.
+    /// Plays the default loop when no loop is set.
+    pub fn play(mut self, play: IllustrationPlay) -> Self {
+        self.play = Some(play);
         self
     }
 
@@ -566,11 +884,33 @@ impl RenderOnce for Artwork {
         let colors = self
             .colors
             .unwrap_or_else(|| EmptyStateColors::for_appearance(window.appearance()));
-        let pace = motion::Pace {
-            scale: self.scale,
-            speed: self.loop_speed,
-        };
-        art(self.illustration, self.looping, &colors, &self.id, pace, cx)
+        let motion = Motion::new(
+            self.looping,
+            self.play,
+            motion::Pace {
+                scale: self.scale,
+                speed: self.loop_speed,
+            },
+        );
+        let round = motion.hover_round(self.illustration);
+        let hover = round.map(|_| hover_state(&self.id, window, cx));
+        let art = art(
+            self.illustration,
+            &motion,
+            hover.as_ref(),
+            None,
+            &colors,
+            &self.id,
+            cx,
+        );
+        div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .child(art)
+            .when_some(hover.zip(round), |this, (hover, round)| {
+                watch_hover(this, hover, round)
+            })
     }
 }
 
@@ -579,7 +919,8 @@ impl RenderOnce for EmptyState {
         let colors = self
             .colors
             .unwrap_or_else(|| EmptyStateColors::for_appearance(window.appearance()));
-        let large = self.size == EmptyStateSize::Lg;
+        let size = metrics(self.size);
+        let start = self.align == EmptyStateAlign::Start;
         let root = self.id;
         let entrance = self.entrance;
         let mut index = 0;
@@ -587,22 +928,60 @@ impl RenderOnce for EmptyState {
             index += 1;
             index - 1
         };
+        let line_up = |part: Div| {
+            if start {
+                part.justify_start()
+            } else {
+                part.justify_center()
+            }
+        };
+
+        let motion = Motion::new(
+            self.looping,
+            self.play,
+            motion::Pace {
+                scale: self.illustration_scale * size.art_scale,
+                speed: self.loop_speed,
+            },
+        );
+        let round = self
+            .illustration
+            .and_then(|illustration| motion.hover_round(illustration));
+        let hover = round.map(|_| hover_state(&root, window, cx));
+        let subject = self
+            .illustration
+            .and_then(|illustration| motion.subject(illustration));
+        let presses = subject.map(|_| {
+            window.use_keyed_state(
+                ElementId::Name(format!("{root}-presses").into()),
+                cx,
+                |_, cx| Presses::new(cx),
+            )
+        });
+        let press = subject
+            .zip(presses.clone())
+            .map(|(subject, presses)| press_handler(subject, presses, hover.clone()));
 
         let mut main = div()
             .flex()
             .flex_col()
-            .items_center()
+            .when(start, |this| this.items_start())
+            .when(!start, |this| this.items_center())
             .w_full()
-            .gap(px(if large { 24. } else { 20. }));
+            .gap(px(size.stack_gap));
 
         if let Some(illustration) = self.illustration {
-            let pace = motion::Pace {
-                scale: self.illustration_scale,
-                speed: self.loop_speed,
-            };
-            let art = art(illustration, self.looping, &colors, &root, pace, cx);
+            let art = art(
+                illustration,
+                &motion,
+                hover.as_ref(),
+                presses.as_ref(),
+                &colors,
+                &root,
+                cx,
+            );
             main = main.child(enter(
-                div().flex().justify_center().child(art),
+                line_up(div().flex()).child(art),
                 &root,
                 next(),
                 entrance,
@@ -613,21 +992,26 @@ impl RenderOnce for EmptyState {
             div()
                 .flex()
                 .flex_col()
-                .items_center()
-                .gap(px(8.))
+                .when(start, |this| this.items_start())
+                .when(!start, |this| this.items_center())
+                .gap(px(if self.size == EmptyStateSize::Sm {
+                    4.
+                } else {
+                    8.
+                }))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(if large { 24. } else { 16. }))
-                        .line_height(relative(if large { 1.25 } else { 1.4 }))
+                        .text_size(px(size.title))
+                        .line_height(relative(size.title_leading))
                         .text_color(colors.foreground)
                         .child(self.title),
                 )
                 .when_some(self.description, |this, description| {
                     this.child(
                         div()
-                            .max_w(px(if large { 400. } else { 384. }))
-                            .text_size(px(14.))
+                            .max_w(px(size.description_width))
+                            .text_size(px(size.description))
                             .line_height(relative(1.625))
                             .text_color(colors.muted)
                             .child(description),
@@ -640,16 +1024,14 @@ impl RenderOnce for EmptyState {
 
         if !self.actions.is_empty() || !self.children.is_empty() {
             main = main.child(enter(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(px(8.))
-                    .children(
-                        self.actions
-                            .into_iter()
-                            .map(|button| action(button, &colors)),
-                    )
+                line_up(div().flex().flex_wrap())
+                    .gap(px(size.button.gap))
+                    .children(self.actions.into_iter().map(|button| {
+                        let press = press
+                            .clone()
+                            .filter(|_| button.variant == ActionVariant::Primary);
+                        action(button, &colors, size.button, press)
+                    }))
                     .children(self.children),
                 &root,
                 next(),
@@ -659,10 +1041,7 @@ impl RenderOnce for EmptyState {
 
         if let Some(help) = self.link {
             main = main.child(enter(
-                div()
-                    .flex()
-                    .justify_center()
-                    .child(link(help, &root, &colors)),
+                line_up(div().flex()).child(link(help, &root, &colors)),
                 &root,
                 next(),
                 entrance,
@@ -674,7 +1053,7 @@ impl RenderOnce for EmptyState {
                 div()
                     .w_full()
                     .max_w(px(448.))
-                    .text_size(px(if large { 14. } else { 12. }))
+                    .text_size(px(size.guides_text))
                     .when_some(self.guides_title, |this, title| {
                         this.child(div().mb(px(12.)).text_color(colors.muted).child(title))
                     })
@@ -692,19 +1071,26 @@ impl RenderOnce for EmptyState {
         });
 
         div()
+            .id(root)
             .flex()
             .flex_col()
-            .items_center()
+            .when(start, |this| this.items_start().text_left())
+            .when(!start, |this| this.items_center().text_center())
             .justify_center()
             .w_full()
             .min_w_0()
-            .text_center()
             .text_color(colors.foreground)
-            .gap(px(if large { 96. } else { 40. }))
-            .when(large, |this| this.px(px(20.)).py(px(48.)))
-            .when(!large, |this| this.min_h(px(300.)).px(px(24.)).py(px(48.)))
+            .gap(px(size.sections_gap))
+            .map(|this| match self.size {
+                EmptyStateSize::Sm => this.px(px(16.)).py(px(24.)),
+                EmptyStateSize::Md => this.min_h(px(300.)).px(px(24.)).py(px(48.)),
+                EmptyStateSize::Lg => this.px(px(20.)).py(px(48.)),
+            })
             .child(main)
             .children(guides)
+            .when_some(hover.zip(round), |this, (hover, round)| {
+                watch_hover(this, hover, round)
+            })
     }
 }
 
@@ -738,6 +1124,43 @@ mod tests {
             .loop_speed(-2.);
         assert_eq!((art.scale, art.loop_speed), (1., 1.));
         assert_eq!(art.scale(0.5).scale, 0.5);
+    }
+
+    #[test]
+    fn a_loading_action_keeps_its_shortcut() {
+        let action = EmptyStateAction::new("new", "New project")
+            .shortcut("⌘N")
+            .loading(true);
+        assert!(action.loading);
+        assert_eq!(action.shortcut.as_deref(), Some("⌘N"));
+    }
+
+    #[test]
+    fn playing_without_a_loop_uses_the_default_loop() {
+        let pace = motion::Pace {
+            scale: 1.,
+            speed: 1.,
+        };
+        let motion = Motion::new(None, Some(IllustrationPlay::Hover), pace);
+        assert_eq!(motion.looping, Some(IllustrationLoop::Float));
+        assert_eq!(Motion::new(None, None, pace).looping, None);
+        assert_eq!(
+            Motion::new(Some(IllustrationLoop::Pulse), None, pace).play,
+            IllustrationPlay::Always
+        );
+    }
+
+    #[test]
+    fn the_small_size_shrinks_the_illustration() {
+        assert_eq!(metrics(EmptyStateSize::Sm).art_scale, 0.6);
+        assert_eq!(metrics(EmptyStateSize::Md).art_scale, 1.);
+        let state = EmptyState::new("state", "Title")
+            .size(EmptyStateSize::Sm)
+            .align(EmptyStateAlign::Start);
+        assert_eq!(
+            (state.size, state.align),
+            (EmptyStateSize::Sm, EmptyStateAlign::Start)
+        );
     }
 
     #[test]

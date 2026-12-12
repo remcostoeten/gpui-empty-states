@@ -51,9 +51,12 @@ fn paint(template: &str, foreground: Rgba, surface: Rgba) -> String {
         let Some(end) = rest[start..].find("}}") else {
             break;
         };
-        let level: f32 = rest[start + 2..start + end].parse().unwrap_or(255.);
+        let color = match &rest[start + 2..start + end] {
+            "accent" => EmptyStateColors::dark().signal(),
+            level => mix(foreground, surface, level.parse().unwrap_or(255.) / 255.),
+        };
         out.push_str(&rest[..start]);
-        out.push_str(&css(mix(foreground, surface, level / 255.)));
+        out.push_str(&css(color));
         rest = &rest[start + end + 2..];
     }
     out.push_str(rest);
