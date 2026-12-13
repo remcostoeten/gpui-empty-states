@@ -37,9 +37,11 @@ const RAIL: (f32, f32, f32) = (264., 180., 440.);
 const PANEL: (f32, f32, f32) = (328., 260., 560.);
 const SOURCE: (f32, f32, f32) = (230., 60., 640.);
 const SOURCE_HEADER: f32 = 46.;
-const STAGE_MIN: f32 = 240.;
+const STAGE_WIDTH: f32 = 400.;
+const STAGE_HEIGHT: f32 = 360.;
 const MODE_ROW: f32 = 44.;
 const FILES: f32 = 190.;
+const FILES_HEIGHT: f32 = 92.;
 const WRAP: usize = 72;
 const INSTALL: &str = "\
 # From nothing to a window with this empty state.
@@ -64,6 +66,16 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
 ];
+
+const FEATURED: Illustration = Illustration::Cart;
+
+fn gallery() -> [Illustration; 41] {
+    let mut all = Illustration::ALL;
+    if let Some(index) = all.iter().position(|item| *item == FEATURED) {
+        all[..=index].rotate_right(1);
+    }
+    all
+}
 
 struct Sample {
     id: &'static str,
@@ -417,6 +429,7 @@ struct Editor {
     panel: f32,
     source: f32,
     drag: Option<Edge>,
+    view: (f32, f32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -463,7 +476,7 @@ fn number(value: f32) -> String {
 impl Editor {
     fn new(dark: bool) -> Self {
         Self {
-            selected: Illustration::Projects,
+            selected: FEATURED,
             dark,
             size: EmptyStateSize::Lg,
             entrance: Some(EmptyStateEntrance::Rise),
@@ -486,10 +499,26 @@ impl Editor {
             panel: PANEL.0,
             source: SOURCE.0,
             drag: None,
+            view: (1260., 860.),
         }
     }
 
-    fn resize(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+    fn columns(&self) -> (f32, f32) {
+        let spare = (self.rail + self.panel + STAGE_WIDTH - self.view.0).max(0.);
+        let rail = (self.rail - spare).max(RAIL.1);
+        let left = spare - (self.rail - rail);
+        (rail, (self.panel - left).max(PANEL.1))
+    }
+
+    fn source_height(&self) -> f32 {
+        if self.view.0 < NARROW {
+            return self.source;
+        }
+        let most = self.view.1 - self.chrome() - STAGE_HEIGHT;
+        self.source.min(most.max(SOURCE.1))
+    }
+
+    fn resize(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(edge) = self.drag else {
             return;
         };
@@ -498,21 +527,21 @@ impl Editor {
             cx.notify();
             return;
         }
-        let view = window.viewport_size();
         let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-        let (width, height) = (f32::from(view.width), f32::from(view.height));
+        let (width, height) = self.view;
+        let (rail, panel) = self.columns();
         match edge {
             Edge::Rail => {
-                let most = RAIL.2.min(width - self.panel - STAGE_MIN);
+                let most = RAIL.2.min(width - panel - STAGE_WIDTH);
                 self.rail = x.clamp(RAIL.1, most.max(RAIL.1));
             }
             Edge::Panel => {
-                let most = PANEL.2.min(width - self.rail - STAGE_MIN);
+                let most = PANEL.2.min(width - rail - STAGE_WIDTH);
                 self.panel = (width - x).clamp(PANEL.1, most.max(PANEL.1));
             }
             Edge::Source => {
                 let chrome = self.chrome();
-                let most = SOURCE.2.min(height - chrome - STAGE_MIN);
+                let most = SOURCE.2.min(height - chrome - STAGE_HEIGHT);
                 self.source = (height - y - chrome).clamp(SOURCE.1, most.max(SOURCE.1));
             }
         }
@@ -889,7 +918,7 @@ fn main() {{
     }
 
     fn rail(&self, colors: EmptyStateColors, cx: &mut Context<Self>) -> Div {
-        let tiles = Illustration::ALL.map(|illustration| self.tile(illustration, colors, cx));
+        let tiles = gallery().map(|illustration| self.tile(illustration, colors, cx));
         let links = LINKS.map(|(label, url)| {
             div()
                 .id(label)
@@ -901,7 +930,7 @@ fn main() {{
                 .on_click(move |_, _, cx| cx.open_url(url))
         });
         div()
-            .w(px(self.rail))
+            .w(px(self.columns().0))
             .h_full()
             .flex()
             .flex_col()
@@ -931,6 +960,7 @@ fn main() {{
                     .id("sheet")
                     .flex_1()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .px(px(12.))
                     .pb(px(12.))
                     .child(div().grid().grid_cols(2).gap(px(4.)).children(tiles)),
@@ -948,8 +978,7 @@ fn main() {{
     }
 
     fn strip(&self, colors: EmptyStateColors, cx: &mut Context<Self>) -> Stateful<Div> {
-        let tiles =
-            Illustration::ALL.map(|illustration| self.tile(illustration, colors, cx).w(px(108.)));
+        let tiles = gallery().map(|illustration| self.tile(illustration, colors, cx).w(px(108.)));
         div()
             .id("strip")
             .flex()
@@ -957,6 +986,7 @@ fn main() {{
             .gap(px(4.))
             .p(px(12.))
             .overflow_x_scroll()
+            .restrict_scroll_to_axis()
             .border_b_1()
             .border_color(colors.border)
             .children(tiles)
@@ -1222,7 +1252,9 @@ fn main() {{
     }
 
     fn modes(&self, colors: EmptyStateColors, cx: &mut Context<Self>) -> Div {
-        let note = if self.copying {
+        let note = if self.copying && self.view.0 < PHONE {
+            String::from("Add mod empty_states;")
+        } else if self.copying {
             format!(
                 "Put these in {}/ and add `mod empty_states;` to main.rs",
                 source::FOLDER
@@ -1241,6 +1273,7 @@ fn main() {{
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .w(px(220.))
                     .child(self.segments("mode", MODES, colors, cx)),
             )
@@ -1313,19 +1346,21 @@ fn main() {{
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .with_width_from_item(Some(source::files()[index].widest))
         .size_full();
+        let phone = self.view.0 < PHONE;
         div()
             .flex()
-            .h(px(self.source))
+            .when(phone, |files| files.flex_col())
+            .h(px(self.source_height()))
             .border_t_1()
             .border_color(colors.border)
             .child(
                 div()
                     .id("files")
-                    .w(px(FILES))
-                    .h_full()
                     .flex_none()
+                    .when(phone, |list| list.w_full().h(px(FILES_HEIGHT)).border_b_1())
+                    .when(!phone, |list| list.w(px(FILES)).h_full().border_r_1())
                     .overflow_y_scroll()
-                    .border_r_1()
+                    .restrict_scroll_to_axis()
                     .border_color(colors.border)
                     .p(px(12.))
                     .flex()
@@ -1345,7 +1380,8 @@ fn main() {{
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
+                    .min_h_0()
+                    .when(!phone, |code| code.h_full())
                     .px(px(16.))
                     .py(px(10.))
                     .font_family("Geist Mono")
@@ -1407,8 +1443,9 @@ fn main() {{
         };
         let body = div()
             .id("source")
-            .h(px(self.source))
+            .h(px(self.source_height()))
             .overflow_scroll()
+            .restrict_scroll_to_axis()
             .px(px(16.))
             .pb(px(12.))
             .font_family("Geist Mono")
@@ -1524,7 +1561,9 @@ fn row(label: &'static str, colors: EmptyStateColors) -> Div {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width < px(NARROW);
+        let view = window.viewport_size();
+        self.view = (f32::from(view.width), f32::from(view.height));
+        let narrow = self.view.0 < NARROW;
         let colors = self.colors();
         let stage = div()
             .flex()
@@ -1541,14 +1580,11 @@ impl Render for Editor {
             .font_family("Geist")
             .text_size(px(13.));
         if narrow {
-            let columns = if window.viewport_size().width < px(PHONE) {
-                1
-            } else {
-                2
-            };
+            let columns = if self.view.0 < PHONE { 1 } else { 2 };
             return root
                 .flex_col()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .child(self.strip(colors, cx))
                 .child(stage.min_h(px(460.)).flex_none())
                 .child(
@@ -1560,8 +1596,8 @@ impl Render for Editor {
                 )
                 .child(self.source(colors, true, cx));
         }
-        root.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-            this.resize(event, window, cx);
+        root.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            this.resize(event, cx);
         }))
         .on_mouse_up(
             MouseButton::Left,
@@ -1585,6 +1621,7 @@ impl Render for Editor {
                         .id("stage")
                         .flex_1()
                         .overflow_y_scroll()
+                        .restrict_scroll_to_axis()
                         .child(stage.min_h_full()),
                 )
                 .when(self.open, |column| {
@@ -1596,10 +1633,11 @@ impl Render for Editor {
         .child(
             div()
                 .id("panel")
-                .w(px(self.panel))
+                .w(px(self.columns().1))
                 .h_full()
                 .flex_none()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .child(self.inspector(colors, 1, cx)),
         )
     }
@@ -1648,11 +1686,31 @@ mod tests {
         let app = editor.app();
         assert!(app.contains("fn main()"));
         assert!(app.contains("impl Render for Demo"));
-        assert!(
-            app.contains("                EmptyState::new(\"projects\", \"No projects to show\")")
-        );
+        assert!(app.contains("                EmptyState::new(\"cart\", \"Your cart is empty\")"));
         assert!(app.contains("EmptyStateColors"));
         assert!(!editor.snippet().contains("fn main()"));
+    }
+
+    #[test]
+    fn the_gallery_starts_with_the_featured_illustration() {
+        let gallery = gallery();
+        assert!(gallery[0] == FEATURED);
+        assert!(Illustration::ALL.iter().all(|item| gallery.contains(item)));
+    }
+
+    #[test]
+    fn the_stage_keeps_its_room_in_a_small_window() {
+        let mut editor = Editor::new(true);
+        editor.rail = RAIL.2;
+        editor.panel = PANEL.2;
+        editor.view = (1100., 620.);
+        let (rail, panel) = editor.columns();
+        assert!(rail >= RAIL.1 && panel >= PANEL.1);
+        assert!(editor.view.0 - rail - panel >= STAGE_WIDTH);
+        assert!(editor.source_height() < editor.source);
+        editor.view = (2000., 1200.);
+        assert!(editor.columns() == (RAIL.2, PANEL.2));
+        assert!(editor.source_height() == editor.source);
     }
 
     #[test]

@@ -641,6 +641,8 @@ fn link(link: EmptyStateLink, root: &ElementId, colors: &EmptyStateColors) -> An
         .into_any_element()
 }
 
+const STACKED: f32 = 480.;
+
 fn guide(guide: EmptyStateGuide, colors: &EmptyStateColors) -> AnyElement {
     let hover = colors::mix(colors.foreground, colors.surface, 0.04);
     div()
@@ -1060,7 +1062,11 @@ impl RenderOnce for EmptyState {
                     .child(
                         div()
                             .grid()
-                            .grid_cols(2)
+                            .grid_cols(if window.viewport_size().width <= px(STACKED) {
+                                1
+                            } else {
+                                2
+                            })
                             .gap(px(12.))
                             .children(self.guides.into_iter().map(|card| guide(card, &colors))),
                     ),
