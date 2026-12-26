@@ -672,7 +672,7 @@ impl Editor {
         if self.link {
             state = state.link(
                 EmptyStateLink::new("Learn more")
-                    .on_click(|_, _, cx| cx.open_url("https://www.remcostoeten.nl")),
+                    .on_click(|_, _, cx| cx.open_url("https://www.remcostoeten.com")),
             );
         }
         if self.guides {

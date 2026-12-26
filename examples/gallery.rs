@@ -114,7 +114,7 @@ impl Render for Gallery {
                 .action(EmptyStateAction::new("templates", "Explore templates").secondary())
                 .link(
                     EmptyStateLink::new("Learn more about projects")
-                        .on_click(|_, _, cx| cx.open_url("https://www.remcostoeten.nl")),
+                        .on_click(|_, _, cx| cx.open_url("https://www.remcostoeten.com")),
                 )
                 .guides_title("Quick starts")
                 .guides([

@@ -21,7 +21,7 @@ One `EmptyState` element takes a title, a description, an illustration, action b
 - An optional entrance rises or fades each part in, and an optional loop keeps the illustration moving at a speed you set: sheets float, bars grow, a key swings on its ring.
 - Children are added to the action row, so your own buttons sit next to the built-in ones.
 
-The [package page](https://www.remcostoeten.nl/packages/gpui-empty-states) has every illustration with its Rust code, and the editor running in the browser as WebAssembly.
+The [package page](https://www.remcostoeten.com/packages/gpui-empty-states) has every illustration with its Rust code, and the editor running in the browser as WebAssembly.
 
 <p align="center"><img src="docs/preview.png" alt="The gallery example in the dark and the light palette: a full-page empty state with the projects illustration, two actions, a help link and two quick guides" width="100%" /></p>
 
@@ -106,9 +106,9 @@ cargo test --features editor           # also check the code the editor writes
 bin/build-web                          # build the editor for the browser into web/dist
 ```
 
-`src/illustrations` and `src/motions.rs` are generated. The illustrations are drawn once as the [React empty states](https://www.remcostoeten.nl/packages/empty-states). A script renders them in headless Chrome, replaces each color with a mix level between the foreground and the surface, and reads the keyframes, durations and delays Chrome reports for every animated element. That generator lives with the React component, not in this repository. Lines that draw themselves and marching dashes are stored as points and stroked every frame. Upload, Activity and the other illustrations from the first release keep their dashes still.
+`src/illustrations` and `src/motions.rs` are generated. The illustrations are drawn once as the [React empty states](https://www.remcostoeten.com/packages/empty-states). A script renders them in headless Chrome, replaces each color with a mix level between the foreground and the surface, and reads the keyframes, durations and delays Chrome reports for every animated element. That generator lives with the React component, not in this repository. Lines that draw themselves and marching dashes are stored as points and stroked every frame. Upload, Activity and the other illustrations from the first release keep their dashes still.
 
-The editor is `src/editor.rs` and its highlighter is `src/editor/syntax.rs`. The same code builds for the browser as WebAssembly, where GPUI draws on a canvas with WebGPU or WebGL2. That build runs on the [package page](https://www.remcostoeten.nl/packages/gpui-empty-states#browser). It needs the `wasm32-unknown-unknown` target, `wasm-bindgen` at the version in `Cargo.lock` and `wasm-opt` from Binaryen. Set `WASM_BINDGEN` and `WASM_OPT` when the tools are not on the `PATH`. A browser build has no system fonts, which is why the editor loads its own.
+The editor is `src/editor.rs` and its highlighter is `src/editor/syntax.rs`. The same code builds for the browser as WebAssembly, where GPUI draws on a canvas with WebGPU or WebGL2. That build runs on the [package page](https://www.remcostoeten.com/packages/gpui-empty-states#browser). It needs the `wasm32-unknown-unknown` target, `wasm-bindgen` at the version in `Cargo.lock` and `wasm-opt` from Binaryen. Set `WASM_BINDGEN` and `WASM_OPT` when the tools are not on the `PATH`. A browser build has no system fonts, which is why the editor loads its own.
 
 <br/>
 
